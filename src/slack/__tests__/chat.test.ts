@@ -1,4 +1,4 @@
-import { buildChatMessages, CHAT_APOLOGY, parseSlackMessageUrl } from '../chat'
+import { buildChatMessages, CHAT_APOLOGY, parsePickRequest, parseSlackMessageUrl } from '../chat'
 
 const BOT_ID = 'UBOT'
 
@@ -146,5 +146,32 @@ describe('CHAT_APOLOGY', () => {
   it('is a single-line apology that mentions the failure', () => {
     expect(CHAT_APOLOGY).toMatch(/応答に失敗/)
     expect(CHAT_APOLOGY.split('\n').length).toBe(1)
+  })
+})
+
+describe('parsePickRequest', () => {
+  it('extracts space-separated options after 選んで', () => {
+    expect(parsePickRequest('選んで りんご みかん ぶどう')).toEqual(['りんご', 'みかん', 'ぶどう'])
+  })
+
+  it('accepts a phrase before 選んで', () => {
+    expect(parsePickRequest('この中からどれか選んで りんご みかん')).toEqual(['りんご', 'みかん'])
+  })
+
+  it('accepts full-width spaces, commas and line breaks as separators', () => {
+    expect(parsePickRequest('選んで\u3000a、b,c\nd')).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('returns null when fewer than two options follow 選んで', () => {
+    expect(parsePickRequest('どれか選んで')).toBeNull()
+    expect(parsePickRequest('選んで りんご')).toBeNull()
+  })
+
+  it('returns null when options are written inline before 選んで', () => {
+    expect(parsePickRequest('カレーかラーメンか選んで')).toBeNull()
+  })
+
+  it('returns null for prompts without 選んで', () => {
+    expect(parsePickRequest('猫の画像探して')).toBeNull()
   })
 })

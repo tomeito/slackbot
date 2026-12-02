@@ -12,6 +12,7 @@ Cloudflare Workers 上で動く Slack Bot (`jpi`)。`slack-cloudflare-workers` �
 - bot が既に発言したスレッド内では `!chat` prefix なしの平文発言にも応答
 
 自然言語の指示 (例: `@jpi 猫の画像探して` / `@jpi カレーかラーメンか選んで` / `@jpi この URL のメッセージ消して`) は AI が tool を選んで実行する。
+ただし `@jpi 選んで A B C` のように「選んで」の後ろに候補が 2 つ以上並ぶ定型の抽選依頼は、AI を通さずに chat handler がその場で 1 つ選んで返す。
 
 ## Commands
 
@@ -60,6 +61,8 @@ export function feature(app: SlackApp<any> | SlackOAuthApp<any>) {
 
 chat handler は `app.message(/.*/, ...)` で全 message を受けて、内部で 3 つの入口を判定する: (1) `!chat <prompt>` prefix、(2) `@jpi <prompt>` mention、(3) bot が既に発言済みのスレッド内の平文継続。発火したら `LlamaChat.chatWithTools` を呼んで AI に応答させる。
 
+(1)(2) の prompt が `parsePickRequest` に合う (「選んで」の後ろに空白・カンマ区切りの候補が 2 つ以上) ときは、AI を呼ばずに `chooseRandom` の結果をそのまま返信する。
+
 tool calling は **自前ループ** で実装。`@cloudflare/ai-utils` の `runWithTools` は Llama 4 Scout の wrap 形式 tool_calls (`{ id, type, function: { name, arguments } }`) を読めないため。送信時は wrap 形式、受信時は wrap/flat 両対応で parse。tool が呼ばれた turn は AI の最終 commentary を skip して tool 戻り値をそのまま reply にする (空文字なら投稿スキップ = 副作用済みの tool の場合)。
 
 応答方針:
@@ -68,7 +71,7 @@ tool calling は **自前ループ** で実装。`@cloudflare/ai-utils` の `run
 - `thread_ts` は常に `payload.thread_ts ?? payload.ts` (元メッセージ自体をスレッド親にする)
 
 tool 一覧:
-- `choose_random` (`src/ai/tools.ts`): カンマ区切り string を split してランダム 1 件返す。副作用なし、戻り値が AI 応答になる
+- `pick_one` (`src/ai/tools.ts`): カンマ区切り string を split してランダム 1 件返す。副作用なし、戻り値が AI 応答になる
 - `search_image` (chat.ts 内 `buildSearchImageTool`): `buildJpiImageUrl` 経由で画像 URL を作って blocks 投稿。副作用、戻り値は空文字
 - `delete_message` (chat.ts 内 `buildDeleteMessageTool`): `parseSlackMessageUrl` で URL → `{channel, ts}` を取って `context.client.chat.delete` を呼ぶ。副作用、戻り値は空文字
 

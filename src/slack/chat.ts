@@ -1,7 +1,7 @@
 import { GenericMessageEvent, SlackApp, SlackAppContext, SlackOAuthApp } from 'slack-cloudflare-workers'
 import { JSXSlack } from 'jsx-slack'
 import { ChatMessage, LlamaChat } from '../ai/completions'
-import { Tool, TOOLS } from '../ai/tools'
+import { chooseRandom, Tool, TOOLS } from '../ai/tools'
 import { buildJpiImageUrl, JpiConfig } from '../jpi/url_builder'
 import { consoleLogger as logger } from '../lib/logger'
 import { jpiBlocks } from './views/jpi'
@@ -9,8 +9,17 @@ import { DirectMention, formatError, NoBotMessage, safeMessage } from './util'
 
 const prefixPattern = /^!chat\s(.*)/
 const mentionPrefix = /^<@[^>]+>\s*/
+const pickPattern = /選んで\s+([\s\S]+)$/
 
 export const CHAT_APOLOGY = '_応答に失敗しました。しばらくしてからもう一度試してください。_'
+
+// 「選んで a b c」のように候補が並んだ依頼なら候補の配列を、そうでなければ null を返す
+export function parsePickRequest(prompt: string): string[] | null {
+  const match = prompt.match(pickPattern)
+  if (!match) return null
+  const items = match[1].split(/[\s,、]+/).filter((s) => s.length > 0)
+  return items.length >= 2 ? items : null
+}
 
 export function parseSlackMessageUrl(url: string): { channel: string; ts: string } | null {
   const match = url.match(/https:\/\/[\w-]+\.slack\.com\/archives\/([\w-]+)\/p(\d+)/)
@@ -182,6 +191,17 @@ export function chat(app: SlackApp<any> | SlackOAuthApp<any>, client: LlamaChat,
           : undefined
       const explicitPrompt = prefixPrompt ?? mentionPrompt
       const inThread = Boolean(payload.thread_ts)
+      const threadTs = payload.thread_ts ?? payload.ts
+      // bot がこのスレッドに初めて投稿する時だけ channel にも broadcast する。
+      // スレッドが既に立っている (継続) ときは中だけで完結させてノイズを抑える。
+      const broadcast = !inThread
+
+      // 候補が並んだ定型の抽選依頼は、モデルの tool 呼び出しに頼らずその場で引く
+      const pickItems = explicitPrompt ? parsePickRequest(explicitPrompt) : null
+      if (pickItems) {
+        await context.say({ text: chooseRandom(pickItems), thread_ts: threadTs, reply_broadcast: broadcast })
+        return
+      }
 
       // 明示的な入口が無いなら、スレッド内かつ非コマンドの平文しか受けない
       if (!explicitPrompt) {
@@ -196,10 +216,6 @@ export function chat(app: SlackApp<any> | SlackOAuthApp<any>, client: LlamaChat,
       if (!explicitPrompt && !replies?.some((r) => r.user === botUserId)) return
 
       const prompt = explicitPrompt ?? text.trim()
-      const threadTs = payload.thread_ts ?? payload.ts
-      // bot がこのスレッドに初めて投稿する時だけ channel にも broadcast する。
-      // スレッドが既に立っている (継続) ときは中だけで完結させてノイズを抑える。
-      const broadcast = !inThread
       const initialMessages: ChatMessage[] =
         replies && botUserId
           ? buildChatMessages(replies, botUserId, prompt, payload.ts)
